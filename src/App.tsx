@@ -13,7 +13,16 @@ type MilkEntry = {
   removalTime?: string | null
 }
 
-type Page = 'dashboard' | 'entry-form' | 'containers' | 'history' | 'estimates' | 'settings'
+type Page =
+  | 'dashboard'
+  | 'milk-tracker'
+  | 'products'
+  | 'storage-units'
+  | 'entry-form'
+  | 'containers'
+  | 'history'
+  | 'estimates'
+  | 'settings'
 
 type EstimateSnapshot = {
   id?: number | string
@@ -21,6 +30,37 @@ type EstimateSnapshot = {
   window_days: number
   average_per_day: number
   estimated_days_remaining: number
+}
+
+type Product = {
+  id: number
+  product_code: string
+  name: string
+  category: string
+  description: string
+  is_active: boolean
+}
+
+type StorageUnit = {
+  id: number
+  unit_code: string
+  name: string
+  type: 'Chest freezer' | 'Upright freezer' | 'Walk-in freezer' | 'Refrigerator' | 'Cold room'
+  location: string
+  capacity: number
+  capacity_unit: 'Litres' | 'Kilograms' | 'Cubic metres'
+  target_temperature: number | null
+  notes: string
+  is_active: boolean
+}
+
+type TemperatureReading = {
+  id: number
+  storage_unit_id: number
+  temperature: number
+  temperature_unit: 'Celsius' | 'Fahrenheit'
+  recorded_at: string
+  note: string
 }
 
 const freezeRanges: Record<number, [number, number]> = {
@@ -55,6 +95,26 @@ function App() {
   const [loading, setLoading] = useState(true)
   const [errorMessage, setErrorMessage] = useState('')
   const [now] = useState(() => new Date())
+  const [products, setProducts] = useState<Product[]>([])
+  const [storageUnits, setStorageUnits] = useState<StorageUnit[]>([])
+  const [temperatureReadings, setTemperatureReadings] = useState<TemperatureReading[]>([])
+  const [showProductForm, setShowProductForm] = useState(false)
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null)
+  const [productName, setProductName] = useState('')
+  const [productCategory, setProductCategory] = useState('Fresh Milk')
+  const [productDescription, setProductDescription] = useState('')
+  const [showStorageForm, setShowStorageForm] = useState(false)
+  const [editingStorageUnit, setEditingStorageUnit] = useState<StorageUnit | null>(null)
+  const [unitName, setUnitName] = useState('')
+  const [unitType, setUnitType] = useState<StorageUnit['type']>('Chest freezer')
+  const [unitLocation, setUnitLocation] = useState('')
+  const [unitCapacity, setUnitCapacity] = useState('')
+  const [unitCapacityUnit, setUnitCapacityUnit] = useState<StorageUnit['capacity_unit']>('Litres')
+  const [unitTemperature, setUnitTemperature] = useState('')
+  const [unitNotes, setUnitNotes] = useState('')
+  const [selectedUnitId, setSelectedUnitId] = useState<number | null>(null)
+  const [readingTemperature, setReadingTemperature] = useState('')
+  const [readingNote, setReadingNote] = useState('')
 
   function formatContainerSize(value: number) {
     return String(value)
@@ -189,6 +249,249 @@ function App() {
 
     void loadSnapshots()
   }, [])
+
+  useEffect(() => {
+    async function loadColdStoreData() {
+      const [productResult, unitResult, readingResult] = await Promise.all([
+        supabase
+          .from('products')
+          .select('id, product_code, name, category, description, is_active')
+          .order('product_code'),
+        supabase
+          .from('storage_units')
+          .select('id, unit_code, name, type, location, capacity, capacity_unit, target_temperature, notes, is_active')
+          .order('unit_code'),
+        supabase
+          .from('storage_temperature_readings')
+          .select('id, storage_unit_id, temperature, temperature_unit, recorded_at, note')
+          .order('recorded_at', { ascending: false }),
+      ])
+
+      if (!productResult.error) {
+        setProducts(productResult.data ?? [])
+      }
+      if (!unitResult.error) {
+        setStorageUnits(
+          (unitResult.data ?? []).map((unit) => ({
+            ...unit,
+            capacity: Number(unit.capacity),
+            target_temperature: unit.target_temperature === null
+              ? null
+              : Number(unit.target_temperature),
+          })),
+        )
+      }
+      if (!readingResult.error) {
+        setTemperatureReadings(
+          (readingResult.data ?? []).map((reading) => ({
+            ...reading,
+            temperature: Number(reading.temperature),
+          })),
+        )
+      }
+    }
+
+    void loadColdStoreData()
+  }, [])
+
+  function openProductForm(product?: Product) {
+    setEditingProduct(product ?? null)
+    setProductName(product?.name ?? '')
+    setProductCategory(product?.category ?? 'Fresh Milk')
+    setProductDescription(product?.description ?? '')
+    setShowProductForm(true)
+  }
+
+  async function saveProduct(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setErrorMessage('')
+
+    const payload = {
+      name: productName.trim(),
+      category: productCategory,
+      description: productDescription.trim(),
+    }
+
+    if (editingProduct) {
+      const { data, error } = await supabase
+        .from('products')
+        .update(payload)
+        .eq('id', editingProduct.id)
+        .select('id, product_code, name, category, description, is_active')
+        .single()
+
+      if (error) {
+        setErrorMessage(error.message)
+        return
+      }
+      setProducts((current) => current.map((product) =>
+        product.id === editingProduct.id ? data : product,
+      ))
+    } else {
+      const { data, error } = await supabase
+        .from('products')
+        .insert(payload)
+        .select('id, product_code, name, category, description, is_active')
+        .single()
+
+      if (error) {
+        setErrorMessage(error.message)
+        return
+      }
+      setProducts((current) => [...current, data].sort((a, b) =>
+        a.product_code.localeCompare(b.product_code),
+      ))
+    }
+
+    setShowProductForm(false)
+    setEditingProduct(null)
+  }
+
+  async function setProductActive(product: Product, isActive: boolean) {
+    const { data, error } = await supabase
+      .from('products')
+      .update({ is_active: isActive })
+      .eq('id', product.id)
+      .select('id, product_code, name, category, description, is_active')
+      .single()
+
+    if (error) {
+      setErrorMessage(error.message)
+      return
+    }
+    setProducts((current) =>
+      current.map((currentProduct) => currentProduct.id === product.id ? data : currentProduct),
+    )
+  }
+
+  function openStorageForm(unit?: StorageUnit) {
+    setEditingStorageUnit(unit ?? null)
+    setUnitName(unit?.name ?? '')
+    setUnitType(unit?.type ?? 'Chest freezer')
+    setUnitLocation(unit?.location ?? '')
+    setUnitCapacity(unit ? String(unit.capacity) : '')
+    setUnitCapacityUnit(unit?.capacity_unit ?? 'Litres')
+    setUnitTemperature(unit?.target_temperature === null || unit?.target_temperature === undefined
+      ? ''
+      : String(unit.target_temperature))
+    setUnitNotes(unit?.notes ?? '')
+    setShowStorageForm(true)
+  }
+
+  async function saveStorageUnit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setErrorMessage('')
+
+    const payload = {
+      name: unitName.trim(),
+      type: unitType,
+      location: unitLocation.trim(),
+      capacity: Number(unitCapacity),
+      capacity_unit: unitCapacityUnit,
+      target_temperature: unitTemperature.trim() === '' ? null : Number(unitTemperature),
+      notes: unitNotes.trim(),
+    }
+
+    if (!payload.name || !payload.location || !Number.isFinite(payload.capacity) || payload.capacity <= 0) {
+      setErrorMessage('Enter a name, location and positive capacity.')
+      return
+    }
+
+    if (editingStorageUnit) {
+      const { data, error } = await supabase
+        .from('storage_units')
+        .update(payload)
+        .eq('id', editingStorageUnit.id)
+        .select('id, unit_code, name, type, location, capacity, capacity_unit, target_temperature, notes, is_active')
+        .single()
+
+      if (error) {
+        setErrorMessage(error.message)
+        return
+      }
+      setStorageUnits((current) => current.map((unit) =>
+        unit.id === editingStorageUnit.id
+          ? { ...data, capacity: Number(data.capacity), target_temperature: data.target_temperature === null ? null : Number(data.target_temperature) }
+          : unit,
+      ))
+    } else {
+      const { data, error } = await supabase
+        .from('storage_units')
+        .insert(payload)
+        .select('id, unit_code, name, type, location, capacity, capacity_unit, target_temperature, notes, is_active')
+        .single()
+
+      if (error) {
+        setErrorMessage(error.message)
+        return
+      }
+      setStorageUnits((current) => [...current, {
+        ...data,
+        capacity: Number(data.capacity),
+        target_temperature: data.target_temperature === null ? null : Number(data.target_temperature),
+      }].sort((a, b) => a.unit_code.localeCompare(b.unit_code)))
+    }
+
+    setShowStorageForm(false)
+    setEditingStorageUnit(null)
+  }
+
+  async function setStorageUnitActive(unit: StorageUnit, isActive: boolean) {
+    const { data, error } = await supabase
+      .from('storage_units')
+      .update({ is_active: isActive })
+      .eq('id', unit.id)
+      .select('id, unit_code, name, type, location, capacity, capacity_unit, target_temperature, notes, is_active')
+      .single()
+
+    if (error) {
+      setErrorMessage(error.message)
+      return
+    }
+    setStorageUnits((current) => current.map((currentUnit) =>
+      currentUnit.id === unit.id
+        ? { ...data, capacity: Number(data.capacity), target_temperature: data.target_temperature === null ? null : Number(data.target_temperature) }
+        : currentUnit,
+    ))
+  }
+
+  async function saveTemperatureReading(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setErrorMessage('')
+    if (selectedUnitId === null) {
+      setErrorMessage('Select a storage unit.')
+      return
+    }
+
+    const temperature = Number(readingTemperature)
+    if (!Number.isFinite(temperature)) {
+      setErrorMessage('Enter a valid temperature.')
+      return
+    }
+
+    const { data, error } = await supabase
+      .from('storage_temperature_readings')
+      .insert({
+        storage_unit_id: selectedUnitId,
+        temperature,
+        temperature_unit: 'Celsius',
+        note: readingNote.trim(),
+      })
+      .select('id, storage_unit_id, temperature, temperature_unit, recorded_at, note')
+      .single()
+
+    if (error) {
+      setErrorMessage(error.message)
+      return
+    }
+
+    setTemperatureReadings((current) => [{
+      ...data,
+      temperature: Number(data.temperature),
+    }, ...current])
+    setReadingTemperature('')
+    setReadingNote('')
+  }
 
   async function saveEntry(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -406,7 +709,7 @@ function App() {
       <aside className="sidebar">
         <div className="brand">
           <span className="brand-mark">M</span>
-          <span className="brand-name">Milk Tracker</span>
+          <span className="brand-name">ColdStore</span>
         </div>
         <p className="nav-label">Workspace</p>
         <nav aria-label="Main navigation">
@@ -419,28 +722,28 @@ function App() {
             <span>Dashboard</span>
           </button>
           <button
-            className={`nav-item ${activePage === 'history' || activePage === 'containers' || activePage === 'entry-form' ? 'active' : ''}`}
+            className={`nav-item ${activePage === 'milk-tracker' || activePage === 'history' || activePage === 'containers' || activePage === 'entry-form' ? 'active' : ''}`}
             type="button"
-            onClick={() => setActivePage('history')}
+            onClick={() => setActivePage('milk-tracker')}
           >
             <span className="nav-glyph">▤</span>
-            <span>Containers</span>
+            <span>Milk Tracker</span>
           </button>
           <button
-            className={`nav-item ${activePage === 'estimates' ? 'active' : ''}`}
+            className={`nav-item ${activePage === 'products' ? 'active' : ''}`}
             type="button"
-            onClick={() => setActivePage('estimates')}
+            onClick={() => setActivePage('products')}
           >
-            <span className="nav-glyph">❄</span>
-            <span>Freezing</span>
+            <span className="nav-glyph">P</span>
+            <span>Products</span>
           </button>
           <button
-            className={`nav-item ${activePage === 'estimates' ? 'active' : ''}`}
+            className={`nav-item ${activePage === 'storage-units' ? 'active' : ''}`}
             type="button"
-            onClick={() => setActivePage('estimates')}
+            onClick={() => setActivePage('storage-units')}
           >
-            <span className="nav-glyph">◷</span>
-            <span>Defrosting</span>
+            <span className="nav-glyph">S</span>
+            <span>Storage Units</span>
           </button>
           <button
             className={`nav-item ${activePage === 'history' ? 'active' : ''}`}
@@ -471,12 +774,18 @@ function App() {
       <main className="main" id="dashboard">
         <div className="topbar">
           <div className="topbar-heading">
-            <p className="eyebrow">Milk operations</p>
+            <p className="eyebrow">ColdStore operations</p>
             <h1>
               {activePage === 'entry-form'
                 ? editingEntry
                   ? 'Edit Milk Entry'
                   : 'Add Milk Entry'
+                : activePage === 'products'
+                  ? 'Products'
+                : activePage === 'storage-units'
+                  ? 'Storage Units'
+                : activePage === 'milk-tracker'
+                  ? 'Milk Tracker'
                 : activePage === 'history'
                   ? 'Entry History'
                   : activePage === 'estimates'
@@ -516,7 +825,238 @@ function App() {
           </p>
         )}
 
-        {activePage === 'entry-form' ? (
+        {activePage === 'products' ? (
+          <>
+            <section className="card section-card">
+              <div className="section-head">
+                <div>
+                  <h2>Product catalogue</h2>
+                  <div className="section-meta">{products.filter((product) => product.is_active).length} active products</div>
+                </div>
+                <button className="button" type="button" onClick={() => openProductForm()}>
+                  + Add product
+                </button>
+              </div>
+
+              {showProductForm && (
+                <form className="form-card" onSubmit={saveProduct}>
+                  <div className="form-grid">
+                    <div>
+                      <label htmlFor="product-name">Product name</label>
+                      <input id="product-name" value={productName} onChange={(event) => setProductName(event.target.value)} required />
+                    </div>
+                    <div>
+                      <label htmlFor="product-category">Category</label>
+                      <select id="product-category" value={productCategory} onChange={(event) => setProductCategory(event.target.value)}>
+                        {['Fresh Milk', 'Cream', 'Butter', 'Yogurt', 'Cheese', 'Frozen Vegetables'].map((category) =>
+                          <option key={category}>{category}</option>,
+                        )}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="product-description">Description (optional)</label>
+                      <textarea id="product-description" value={productDescription} onChange={(event) => setProductDescription(event.target.value)} />
+                    </div>
+                  </div>
+                  <div className="actions">
+                    <button className="button" type="submit">Save product</button>
+                    <button className="button secondary" type="button" onClick={() => setShowProductForm(false)}>Cancel</button>
+                  </div>
+                </form>
+              )}
+
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Product ID</th>
+                      <th>Name</th>
+                      <th>Category</th>
+                      <th>Description</th>
+                      <th>Status</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {products.map((product) => (
+                      <tr key={product.id}>
+                        <td><span className="container-id">{product.product_code}</span></td>
+                        <td>{product.name}</td>
+                        <td>{product.category}</td>
+                        <td>{product.description || '—'}</td>
+                        <td>
+                          <span className={`status-badge ${product.is_active ? 'status-frozen' : 'status-completed'}`}>
+                            {product.is_active ? 'Active' : 'Inactive'}
+                          </span>
+                        </td>
+                        <td>
+                          <div className="row-actions">
+                            <button className="button small secondary" type="button" onClick={() => openProductForm(product)}>Edit</button>
+                            <button
+                              className={`button small ${product.is_active ? 'danger' : ''}`}
+                              type="button"
+                              onClick={() => void setProductActive(product, !product.is_active)}
+                            >
+                              {product.is_active ? 'Deactivate' : 'Activate'}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </>
+        ) : activePage === 'storage-units' ? (
+          <>
+            <section className="card section-card">
+              <div className="section-head">
+                <div>
+                  <h2>Storage units</h2>
+                  <div className="section-meta">{storageUnits.filter((unit) => unit.is_active).length} active units</div>
+                </div>
+                <button className="button" type="button" onClick={() => openStorageForm()}>
+                  + Add storage unit
+                </button>
+              </div>
+
+              {showStorageForm && (
+                <form className="form-card" onSubmit={saveStorageUnit}>
+                  <div className="form-grid">
+                    <div>
+                      <label htmlFor="unit-name">Storage unit name</label>
+                      <input id="unit-name" value={unitName} onChange={(event) => setUnitName(event.target.value)} required />
+                    </div>
+                    <div>
+                      <label htmlFor="unit-type">Type</label>
+                      <select id="unit-type" value={unitType} onChange={(event) => setUnitType(event.target.value as StorageUnit['type'])}>
+                        {['Chest freezer', 'Upright freezer', 'Walk-in freezer', 'Refrigerator', 'Cold room'].map((type) =>
+                          <option key={type}>{type}</option>,
+                        )}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="unit-location">Location</label>
+                      <input id="unit-location" value={unitLocation} onChange={(event) => setUnitLocation(event.target.value)} required />
+                    </div>
+                    <div>
+                      <label htmlFor="unit-capacity">Capacity</label>
+                      <input id="unit-capacity" type="number" min="0.01" step="0.01" value={unitCapacity} onChange={(event) => setUnitCapacity(event.target.value)} required />
+                    </div>
+                    <div>
+                      <label htmlFor="unit-capacity-unit">Capacity unit</label>
+                      <select id="unit-capacity-unit" value={unitCapacityUnit} onChange={(event) => setUnitCapacityUnit(event.target.value as StorageUnit['capacity_unit'])}>
+                        <option>Litres</option>
+                        <option>Kilograms</option>
+                        <option>Cubic metres</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="unit-temperature">Target temperature (optional)</label>
+                      <input id="unit-temperature" type="number" step="0.1" value={unitTemperature} onChange={(event) => setUnitTemperature(event.target.value)} />
+                    </div>
+                    <div>
+                      <label htmlFor="unit-notes">Notes (optional)</label>
+                      <textarea id="unit-notes" value={unitNotes} onChange={(event) => setUnitNotes(event.target.value)} />
+                    </div>
+                  </div>
+                  <div className="actions">
+                    <button className="button" type="submit">Save storage unit</button>
+                    <button className="button secondary" type="button" onClick={() => setShowStorageForm(false)}>Cancel</button>
+                  </div>
+                </form>
+              )}
+
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Unit ID</th>
+                      <th>Name</th>
+                      <th>Type</th>
+                      <th>Location</th>
+                      <th>Capacity</th>
+                      <th>Target</th>
+                      <th>Status</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {storageUnits.map((unit) => (
+                      <tr key={unit.id}>
+                        <td><span className="container-id">{unit.unit_code}</span></td>
+                        <td>{unit.name}</td>
+                        <td>{unit.type}</td>
+                        <td>{unit.location}</td>
+                        <td>{unit.capacity} {unit.capacity_unit}</td>
+                        <td>{unit.target_temperature === null ? 'Not set' : `${unit.target_temperature} °C`}</td>
+                        <td>
+                          <span className={`status-badge ${unit.is_active ? 'status-frozen' : 'status-completed'}`}>
+                            {unit.is_active ? 'Active' : 'Inactive'}
+                          </span>
+                        </td>
+                        <td>
+                          <div className="row-actions">
+                            <button className="button small secondary" type="button" onClick={() => openStorageForm(unit)}>Edit</button>
+                            <button className="button small secondary" type="button" onClick={() => setSelectedUnitId(unit.id)}>Readings</button>
+                            <button
+                              className={`button small ${unit.is_active ? 'danger' : ''}`}
+                              type="button"
+                              onClick={() => void setStorageUnitActive(unit, !unit.is_active)}
+                            >
+                              {unit.is_active ? 'Deactivate' : 'Activate'}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {selectedUnitId !== null && (
+                <div className="section-card" style={{ margin: 18 }}>
+                  <div className="section-head">
+                    <h2>Temperature readings</h2>
+                    <button className="button secondary" type="button" onClick={() => setSelectedUnitId(null)}>Close</button>
+                  </div>
+                  <form className="form-card" onSubmit={saveTemperatureReading}>
+                    <div className="form-grid">
+                      <div>
+                        <label htmlFor="reading-temperature">Temperature °C</label>
+                        <input id="reading-temperature" type="number" step="0.1" value={readingTemperature} onChange={(event) => setReadingTemperature(event.target.value)} required />
+                      </div>
+                      <div>
+                        <label htmlFor="reading-note">Note (optional)</label>
+                        <input id="reading-note" value={readingNote} onChange={(event) => setReadingNote(event.target.value)} />
+                      </div>
+                    </div>
+                    <div className="actions">
+                      <button className="button" type="submit">Record reading</button>
+                    </div>
+                  </form>
+                  <div className="table-wrap">
+                    <table className="table">
+                      <thead><tr><th>Recorded</th><th>Temperature</th><th>Note</th></tr></thead>
+                      <tbody>
+                        {temperatureReadings
+                          .filter((reading) => reading.storage_unit_id === selectedUnitId)
+                          .map((reading) => (
+                            <tr key={reading.id}>
+                              <td>{formatDateTime(new Date(reading.recorded_at))}</td>
+                              <td>{reading.temperature.toFixed(1)} °C</td>
+                              <td>{reading.note || '—'}</td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </section>
+          </>
+        ) : activePage === 'entry-form' ? (
           <form className="card form-card" onSubmit={saveEntry}>
             <div className="form-grid">
               <div>
