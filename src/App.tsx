@@ -3,20 +3,35 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { supabase } from './lib/supabase'
 
 type MilkEntry = {
-  id?: string
+  id?: number | string
   date: string
   type: 'Purchase' | 'Usage' | 'Opening stock'
   quantity: number
   note: string
 }
 
+type Page = 'dashboard' | 'entry-form' | 'history' | 'estimates'
+
+type EstimateSnapshot = {
+  id?: number | string
+  as_of_date: string
+  window_days: number
+  average_per_day: number
+  estimated_days_remaining: number
+}
+
 function App() {
   const [entries, setEntries] = useState<MilkEntry[]>([])
-  const [showForm, setShowForm] = useState(false)
+  const [activePage, setActivePage] = useState<Page>('dashboard')
   const [date, setDate] = useState('2026-12-19')
   const [quantity, setQuantity] = useState('3.00')
   const [entryType, setEntryType] = useState<MilkEntry['type']>('Purchase')
   const [note, setNote] = useState('Weekend groceries')
+  const [editingEntry, setEditingEntry] = useState<MilkEntry | null>(null)
+  const [historyFilter, setHistoryFilter] = useState<'All' | MilkEntry['type']>('All')
+  const [historySearch, setHistorySearch] = useState('')
+  const [estimateWindow, setEstimateWindow] = useState(30)
+  const [snapshots, setSnapshots] = useState<EstimateSnapshot[]>([])
   const [loading, setLoading] = useState(true)
   const [errorMessage, setErrorMessage] = useState('')
 
@@ -48,6 +63,29 @@ function App() {
     void loadEntries()
   }, [])
 
+  useEffect(() => {
+    async function loadSnapshots() {
+      const { data, error } = await supabase
+        .from('estimate_snapshots')
+        .select('id, as_of_date, window_days, average_per_day, estimated_days_remaining')
+        .order('created_at', { ascending: false })
+
+      if (!error) {
+        setSnapshots(
+          (data ?? []).map((snapshot) => ({
+            id: snapshot.id,
+            as_of_date: snapshot.as_of_date,
+            window_days: snapshot.window_days,
+            average_per_day: Number(snapshot.average_per_day),
+            estimated_days_remaining: Number(snapshot.estimated_days_remaining),
+          })),
+        )
+      }
+    }
+
+    void loadSnapshots()
+  }, [])
+
   async function saveEntry(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setErrorMessage('')
@@ -65,15 +103,128 @@ function App() {
       note: note.trim() || 'No note',
     }
 
-    const { data, error } = await supabase
+    const { data, error } = editingEntry
+      ? await supabase
+          .from('milk_entries')
+          .update({
+            entry_date: newEntry.date,
+            quantity: newEntry.quantity,
+            entry_type: newEntry.type,
+            note: newEntry.note,
+          })
+          .eq('id', editingEntry.id!)
+          .select('id, entry_date, quantity, entry_type, note')
+          .single()
+      : await supabase
+          .from('milk_entries')
+          .insert({
+            entry_date: newEntry.date,
+            quantity: newEntry.quantity,
+            entry_type: newEntry.type,
+            note: newEntry.note,
+          })
+          .select('id, entry_date, quantity, entry_type, note')
+          .single()
+
+    if (error) {
+      setErrorMessage(error.message)
+      return
+    }
+
+    setEntries((currentEntries) => {
+      const savedEntry: MilkEntry = {
+        id: data.id,
+        date: data.entry_date,
+        type: data.entry_type as MilkEntry['type'],
+        quantity: Number(data.quantity),
+        note: data.note,
+      }
+
+      if (editingEntry) {
+        return currentEntries
+          .map((entry) => (entry.id === editingEntry.id ? savedEntry : entry))
+          .sort((a, b) => b.date.localeCompare(a.date))
+      }
+
+      return [savedEntry, ...currentEntries]
+    })
+    setEditingEntry(null)
+    setActivePage('dashboard')
+  }
+
+  function openEditEntry(entry: MilkEntry) {
+    setEditingEntry(entry)
+    setDate(entry.date)
+    setQuantity(entry.quantity.toFixed(2))
+    setEntryType(entry.type)
+    setNote(entry.note)
+    setActivePage('entry-form')
+  }
+
+  async function deleteEntry(entry: MilkEntry) {
+    if (!window.confirm(`Delete the ${entry.quantity.toFixed(2)} L ${entry.type.toLowerCase()} entry?`)) {
+      return
+    }
+
+    const { error } = await supabase
       .from('milk_entries')
+      .delete()
+      .eq('id', entry.id!)
+
+    if (error) {
+      setErrorMessage(error.message)
+      return
+    }
+
+    setEntries((currentEntries) =>
+      currentEntries.filter((currentEntry) => currentEntry.id !== entry.id),
+    )
+  }
+
+  function openAddEntry() {
+    setEditingEntry(null)
+    setDate(new Date().toISOString().slice(0, 10))
+    setQuantity('3.00')
+    setEntryType('Purchase')
+    setNote('Weekend groceries')
+    setActivePage('entry-form')
+  }
+
+  const today = new Date()
+  const windowStart = new Date(today)
+  windowStart.setDate(windowStart.getDate() - estimateWindow)
+
+  const estimateEntries = entries.filter((entry) => {
+    const entryDate = new Date(`${entry.date}T00:00:00`)
+    return entryDate >= windowStart && entryDate <= today
+  })
+
+  const openingStock = estimateEntries
+    .filter((entry) => entry.type === 'Opening stock')
+    .reduce((total, entry) => total + entry.quantity, 0)
+  const purchases = estimateEntries
+    .filter((entry) => entry.type === 'Purchase')
+    .reduce((total, entry) => total + entry.quantity, 0)
+  const usage = estimateEntries
+    .filter((entry) => entry.type === 'Usage')
+    .reduce((total, entry) => total + entry.quantity, 0)
+  const dailyUsage = usage / estimateWindow
+  const remainingStock = openingStock + purchases - usage
+  const estimatedDaysRemaining = dailyUsage > 0
+    ? Math.max(0, remainingStock / dailyUsage)
+    : 0
+
+  async function saveEstimateSnapshot() {
+    const asOfDate = today.toISOString().slice(0, 10)
+    const { data, error } = await supabase
+      .from('estimate_snapshots')
       .insert({
-        entry_date: newEntry.date,
-        quantity: newEntry.quantity,
-        entry_type: newEntry.type,
-        note: newEntry.note,
+        as_of_date: asOfDate,
+        window_days: estimateWindow,
+        average_per_day: dailyUsage,
+        estimated_days_remaining: estimatedDaysRemaining,
       })
-      .select('id, entry_date, quantity, entry_type, note')
+      .select('id, as_of_date, window_days, average_per_day, estimated_days_remaining')
       .single()
 
     if (error) {
@@ -81,17 +232,16 @@ function App() {
       return
     }
 
-    setEntries((currentEntries) => [
+    setSnapshots((currentSnapshots) => [
       {
         id: data.id,
-        date: data.entry_date,
-        type: data.entry_type as MilkEntry['type'],
-        quantity: Number(data.quantity),
-        note: data.note,
+        as_of_date: data.as_of_date,
+        window_days: data.window_days,
+        average_per_day: Number(data.average_per_day),
+        estimated_days_remaining: Number(data.estimated_days_remaining),
       },
-      ...currentEntries,
+      ...currentSnapshots,
     ])
-    setShowForm(false)
   }
 
   return (
@@ -100,23 +250,31 @@ function App() {
         <div className="brand">Milk Tracker</div>
         <nav aria-label="Main navigation">
           <button
-            className="nav-item active"
+            className={`nav-item ${activePage === 'dashboard' ? 'active' : ''}`}
             type="button"
-            onClick={() => setShowForm(false)}
+            onClick={() => setActivePage('dashboard')}
           >
             Dashboard
           </button>
           <button
-            className="nav-item"
+            className={`nav-item ${activePage === 'entry-form' ? 'active' : ''}`}
             type="button"
-            onClick={() => setShowForm(true)}
+            onClick={openAddEntry}
           >
             Add Entry
           </button>
-          <button className="nav-item" type="button">
+          <button
+            className={`nav-item ${activePage === 'history' ? 'active' : ''}`}
+            type="button"
+            onClick={() => setActivePage('history')}
+          >
             History
           </button>
-          <button className="nav-item" type="button">
+          <button
+            className={`nav-item ${activePage === 'estimates' ? 'active' : ''}`}
+            type="button"
+            onClick={() => setActivePage('estimates')}
+          >
             Estimates
           </button>
         </nav>
@@ -126,27 +284,37 @@ function App() {
         <div className="topbar">
           <div>
             <p className="muted">Shared household</p>
-            <h1>{showForm ? 'Add or Edit Milk Entry' : 'Dashboard'}</h1>
+            <h1>
+              {activePage === 'entry-form'
+                ? editingEntry
+                  ? 'Edit Milk Entry'
+                  : 'Add Milk Entry'
+                : activePage === 'history'
+                  ? 'Entry History'
+                  : activePage === 'estimates'
+                    ? 'Estimates & Snapshots'
+                    : 'Dashboard'}
+            </h1>
           </div>
-          {!showForm && (
+          {activePage === 'dashboard' && (
             <button
               className="button"
               type="button"
-              onClick={() => setShowForm(true)}
+              onClick={openAddEntry}
             >
               Add entry
             </button>
           )}
         </div>
 
-        {showForm ? (
-          <form className="card form-card" onSubmit={saveEntry}>
-            {errorMessage && (
-              <p className="status-message status-error" role="alert">
-                {errorMessage}
-              </p>
-            )}
+        {errorMessage && (
+          <p className="status-message status-error" role="alert">
+            {errorMessage}
+          </p>
+        )}
 
+        {activePage === 'entry-form' ? (
+          <form className="card form-card" onSubmit={saveEntry}>
             <div className="form-grid">
               <div>
                 <label htmlFor="date">Date</label>
@@ -204,12 +372,170 @@ function App() {
               <button
                 className="button secondary"
                 type="button"
-                onClick={() => setShowForm(false)}
+                onClick={() => setActivePage('dashboard')}
               >
                 Cancel
               </button>
             </div>
           </form>
+        ) : activePage === 'history' ? (
+          <section className="card">
+            <div className="history-toolbar">
+              <label>
+                Entry type
+                <select
+                  value={historyFilter}
+                  onChange={(event) =>
+                    setHistoryFilter(event.target.value as 'All' | MilkEntry['type'])
+                  }
+                >
+                  <option>All</option>
+                  <option>Purchase</option>
+                  <option>Usage</option>
+                  <option>Opening stock</option>
+                </select>
+              </label>
+              <label>
+                Search notes
+                <input
+                  type="search"
+                  value={historySearch}
+                  onChange={(event) => setHistorySearch(event.target.value)}
+                  placeholder="Search entries"
+                />
+              </label>
+            </div>
+
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th scope="col">Date</th>
+                    <th scope="col">Type</th>
+                    <th scope="col">Quantity</th>
+                    <th scope="col">Note</th>
+                    <th scope="col">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {entries
+                    .filter((entry) =>
+                      historyFilter === 'All' || entry.type === historyFilter,
+                    )
+                    .filter((entry) =>
+                      entry.note.toLowerCase().includes(historySearch.toLowerCase()),
+                    )
+                    .map((entry) => (
+                      <tr key={entry.id ?? `${entry.date}-${entry.type}-${entry.quantity}-${entry.note}`}>
+                        <td>{entry.date}</td>
+                        <td>{entry.type}</td>
+                        <td>{entry.quantity.toFixed(2)} L</td>
+                        <td>{entry.note}</td>
+                        <td>
+                          <div className="row-actions">
+                            <button
+                              className="button small"
+                              type="button"
+                              onClick={() => openEditEntry(entry)}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              className="button danger small"
+                              type="button"
+                              onClick={() => void deleteEntry(entry)}
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        ) : activePage === 'estimates' ? (
+          <>
+            <section className="estimate-layout">
+              <article className="card estimate-controls">
+                <h2>Calculation window</h2>
+                <label htmlFor="estimate-window">Days</label>
+                <select
+                  id="estimate-window"
+                  value={estimateWindow}
+                  onChange={(event) => setEstimateWindow(Number(event.target.value))}
+                >
+                  <option value={7}>7 days</option>
+                  <option value={30}>30 days</option>
+                  <option value={90}>90 days</option>
+                </select>
+                <button
+                  className="button full-width"
+                  type="button"
+                  onClick={() => void saveEstimateSnapshot()}
+                >
+                  Save snapshot
+                </button>
+              </article>
+
+              <article className="card estimate-results">
+                <h2>Current estimate</h2>
+                <dl className="estimate-grid">
+                  <div>
+                    <dt>Opening stock</dt>
+                    <dd>{openingStock.toFixed(2)} L</dd>
+                  </div>
+                  <div>
+                    <dt>Purchases</dt>
+                    <dd>{purchases.toFixed(2)} L</dd>
+                  </div>
+                  <div>
+                    <dt>Usage</dt>
+                    <dd>{usage.toFixed(2)} L</dd>
+                  </div>
+                  <div>
+                    <dt>Daily usage</dt>
+                    <dd>{dailyUsage.toFixed(2)} L/day</dd>
+                  </div>
+                  <div>
+                    <dt>Remaining stock</dt>
+                    <dd>{remainingStock.toFixed(2)} L</dd>
+                  </div>
+                  <div>
+                    <dt>Days remaining</dt>
+                    <dd>{estimatedDaysRemaining.toFixed(1)} days</dd>
+                  </div>
+                </dl>
+              </article>
+            </section>
+
+            <section className="card section-space">
+              <h2>Saved snapshots</h2>
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th scope="col">As of</th>
+                      <th scope="col">Window</th>
+                      <th scope="col">Average</th>
+                      <th scope="col">Days remaining</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {snapshots.map((snapshot) => (
+                      <tr key={snapshot.id ?? `${snapshot.as_of_date}-${snapshot.window_days}`}>
+                        <td>{snapshot.as_of_date}</td>
+                        <td>{snapshot.window_days} days</td>
+                        <td>{snapshot.average_per_day.toFixed(2)} L/day</td>
+                        <td>{snapshot.estimated_days_remaining.toFixed(1)} days</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </>
         ) : (
           <>
             {loading && <p className="status-message">Loading milk entries...</p>}

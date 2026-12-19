@@ -156,6 +156,86 @@
   color: #1d507f;
 }
 
+.button.small {
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+.button.danger {
+  background: #dc2626;
+}
+
+.button.full-width {
+  width: 100%;
+  margin-top: 16px;
+}
+
+.history-toolbar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 220px));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.history-toolbar label,
+.estimate-controls label {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.history-toolbar select,
+.history-toolbar input,
+.estimate-controls select {
+  width: 100%;
+  min-height: 42px;
+  margin-top: 6px;
+  border: 1px solid #d8e1df;
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: #fff;
+  color: #17212b;
+  font: inherit;
+}
+
+.row-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.estimate-layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 16px;
+}
+
+.estimate-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.estimate-grid div {
+  border: 1px solid #d8e1df;
+  border-radius: 8px;
+  padding: 12px;
+  background: #f8faf9;
+}
+
+.estimate-grid dt {
+  color: #667085;
+  font-size: 13px;
+}
+
+.estimate-grid dd {
+  margin: 4px 0 0;
+  color: #1d507f;
+  font-size: 20px;
+  font-weight: 700;
+}
+
 .table-wrap {
   overflow-x: auto;
 }
@@ -202,5 +282,11 @@
   .topbar {
     align-items: flex-start;
     gap: 12px;
+  }
+
+  .history-toolbar,
+  .estimate-layout,
+  .estimate-grid {
+    grid-template-columns: 1fr;
   }
 }
