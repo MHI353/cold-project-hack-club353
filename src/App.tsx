@@ -10,6 +10,7 @@ type MilkEntry = {
   type: 'Purchase' | 'Usage' | 'Opening stock'
   quantity: number
   note: string
+  removalTime?: string | null
 }
 
 type Page = 'dashboard' | 'entry-form' | 'history' | 'estimates'
@@ -20,6 +21,22 @@ type EstimateSnapshot = {
   window_days: number
   average_per_day: number
   estimated_days_remaining: number
+}
+
+const freezeRanges: Record<number, [number, number]> = {
+  1.5: [6, 12],
+  5: [12, 24],
+  10: [24, 36],
+  20: [36, 60],
+  40: [60, 96],
+}
+
+const thawRanges: Record<number, [number, number]> = {
+  1.5: [12, 24],
+  5: [24, 48],
+  10: [36, 60],
+  20: [48, 72],
+  40: [72, 120],
 }
 
 function App() {
@@ -48,11 +65,43 @@ function App() {
     return Math.max(0, ...sequences) + 1
   }
 
+  function formatDateTime(date: Date) {
+    return new Intl.DateTimeFormat(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    }).format(date)
+  }
+
+  function getFreezeSchedule(entry: MilkEntry) {
+    const range = freezeRanges[entry.quantity] ?? [6, 12]
+    const start = new Date(`${entry.date}T${entry.time}`)
+    return {
+      earliest: new Date(start.getTime() + range[0] * 60 * 60 * 1000),
+      latest: new Date(start.getTime() + range[1] * 60 * 60 * 1000),
+    }
+  }
+
+  function getThawSchedule(entry: MilkEntry) {
+    if (!entry.removalTime) {
+      return null
+    }
+
+    const range = thawRanges[entry.quantity] ?? [12, 24]
+    const start = new Date(entry.removalTime)
+    return {
+      earliest: new Date(start.getTime() + range[0] * 60 * 60 * 1000),
+      latest: new Date(start.getTime() + range[1] * 60 * 60 * 1000),
+    }
+  }
+
   useEffect(() => {
     async function loadEntries() {
       const { data, error } = await supabase
         .from('milk_entries')
-        .select('id, entry_date, entry_time, entry_code, quantity, entry_type, note')
+        .select('id, entry_date, entry_time, entry_code, quantity, entry_type, note, removal_time')
         .order('entry_date', { ascending: false })
         .order('entry_time', { ascending: false })
         .order('created_at', { ascending: false })
@@ -69,6 +118,7 @@ function App() {
             type: entry.entry_type as MilkEntry['type'],
             quantity: Number(entry.quantity),
             note: entry.note,
+            removalTime: entry.removal_time,
           })),
         )
       }
@@ -138,9 +188,10 @@ function App() {
             quantity: newEntry.quantity,
             entry_type: newEntry.type,
             note: newEntry.note,
+            removal_time: editingEntry.removalTime ?? null,
           })
           .eq('id', editingEntry.id!)
-          .select('id, entry_date, entry_time, entry_code, quantity, entry_type, note')
+          .select('id, entry_date, entry_time, entry_code, quantity, entry_type, note, removal_time')
           .single()
       : await supabase
           .from('milk_entries')
@@ -151,8 +202,9 @@ function App() {
             quantity: newEntry.quantity,
             entry_type: newEntry.type,
             note: newEntry.note,
+            removal_time: null,
           })
-          .select('id, entry_date, entry_time, entry_code, quantity, entry_type, note')
+          .select('id, entry_date, entry_time, entry_code, quantity, entry_type, note, removal_time')
           .single()
 
     if (error) {
@@ -169,6 +221,7 @@ function App() {
         type: data.entry_type as MilkEntry['type'],
         quantity: Number(data.quantity),
         note: data.note,
+        removalTime: data.removal_time,
       }
 
       if (editingEntry) {
@@ -213,15 +266,37 @@ function App() {
     )
   }
 
+  async function markEntryRemoved(entry: MilkEntry) {
+    const removalTime = new Date().toISOString()
+    const { data, error } = await supabase
+      .from('milk_entries')
+      .update({ removal_time: removalTime })
+      .eq('id', entry.id!)
+      .select('removal_time')
+      .single()
+
+    if (error) {
+      setErrorMessage(error.message)
+      return
+    }
+
+    setEntries((currentEntries) =>
+      currentEntries.map((currentEntry) =>
+        currentEntry.id === entry.id
+          ? { ...currentEntry, removalTime: data.removal_time }
+          : currentEntry,
+      ),
+    )
+  }
+
   function openAddEntry() {
     setEditingEntry(null)
     setDate(new Date().toISOString().slice(0, 10))
     const now = new Date()
     setTime(`${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`)
     setContainerSize('1.5')
-    setNote('')
     setEntryType('Purchase')
-    setNote('Weekend groceries')
+    setNote('')
     setActivePage('entry-form')
   }
 
@@ -247,6 +322,28 @@ function App() {
   const remainingStock = openingStock + purchases - usage
   const estimatedDaysRemaining = dailyUsage > 0
     ? Math.max(0, remainingStock / dailyUsage)
+    : 0
+
+  const allOpeningStock = entries
+    .filter((entry) => entry.type === 'Opening stock')
+    .reduce((total, entry) => total + entry.quantity, 0)
+  const allPurchases = entries
+    .filter((entry) => entry.type === 'Purchase')
+    .reduce((total, entry) => total + entry.quantity, 0)
+  const allUsage = entries
+    .filter((entry) => entry.type === 'Usage')
+    .reduce((total, entry) => total + entry.quantity, 0)
+  const currentStock = allOpeningStock + allPurchases - allUsage
+
+  let workdayCount = 0
+  for (let day = new Date(windowStart); day <= today; day.setDate(day.getDate() + 1)) {
+    if (day.getDay() !== 0 && day.getDay() !== 6) {
+      workdayCount += 1
+    }
+  }
+  const workdayUsage = workdayCount > 0 ? usage / workdayCount : 0
+  const workdaysRemaining = workdayUsage > 0
+    ? Math.max(0, currentStock / workdayUsage)
     : 0
 
   async function saveEstimateSnapshot() {
@@ -563,6 +660,63 @@ function App() {
             </section>
 
             <section className="card section-space">
+              <h2>Freezing & defrosting schedule</h2>
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Entry</th>
+                      <th scope="col">Container</th>
+                      <th scope="col">Freeze by</th>
+                      <th scope="col">Removal</th>
+                      <th scope="col">Ready after defrosting</th>
+                      <th scope="col">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {entries
+                      .filter((entry) => entry.type !== 'Usage')
+                      .map((entry) => {
+                        const freeze = getFreezeSchedule(entry)
+                        const thaw = getThawSchedule(entry)
+                        return (
+                          <tr key={entry.id ?? `${entry.entryCode}-${entry.date}-${entry.time}`}>
+                            <td>{entry.entryCode || `${entry.date} ${entry.time}`}</td>
+                            <td>{entry.quantity.toFixed(1)} L</td>
+                            <td>
+                              {formatDateTime(freeze.earliest)}
+                              <br />
+                              to {formatDateTime(freeze.latest)}
+                            </td>
+                            <td>
+                              {entry.removalTime
+                                ? formatDateTime(new Date(entry.removalTime))
+                                : 'Still stored'}
+                            </td>
+                            <td>
+                              {thaw
+                                ? `${formatDateTime(thaw.earliest)} to ${formatDateTime(thaw.latest)}`
+                                : 'Mark removal to estimate'}
+                            </td>
+                            <td>
+                              <button
+                                className="button small"
+                                type="button"
+                                disabled={Boolean(entry.removalTime)}
+                                onClick={() => void markEntryRemoved(entry)}
+                              >
+                                {entry.removalTime ? 'Removed' : 'Remove now'}
+                              </button>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section className="card section-space">
               <h2>Saved snapshots</h2>
               <div className="table-wrap">
                 <table className="table">
@@ -599,15 +753,11 @@ function App() {
 
             <section className="card-grid" aria-label="Milk summary">
               <article className="card">
-                <p className="muted">Estimated daily usage</p>
-                <div className="metric">1.8 L/day</div>
-                <p className="muted">Based on 30 days</p>
-              </article>
-
-              <article className="card">
                 <p className="muted">Current stock</p>
-                <div className="metric">8.2 L</div>
-                <p className="muted">4.6 days remaining</p>
+                <div className="metric">{Math.max(0, currentStock).toFixed(2)} L</div>
+                <p className="muted">
+                  {workdaysRemaining.toFixed(1)} workdays remaining
+                </p>
               </article>
 
               <article className="card">
