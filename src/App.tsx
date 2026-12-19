@@ -1,6 +1,6 @@
 import './App.css'
 import { useEffect, useState, type FormEvent } from 'react'
-import { supabase } from './lib/supabase'
+import { supabase, supabaseConfigured } from './lib/supabase'
 
 type MilkEntry = {
   id?: number | string
@@ -215,6 +215,11 @@ function App() {
   }
 
   useEffect(() => {
+    if (!supabaseConfigured) {
+      setLoading(false)
+      return
+    }
+
     async function loadEntries() {
       const { data, error } = await supabase
         .from('milk_entries')
@@ -247,6 +252,10 @@ function App() {
   }, [])
 
   useEffect(() => {
+    if (!supabaseConfigured) {
+      return
+    }
+
     async function loadSnapshots() {
       const { data, error } = await supabase
         .from('estimate_snapshots')
@@ -270,6 +279,10 @@ function App() {
   }, [])
 
   useEffect(() => {
+    if (!supabaseConfigured) {
+      return
+    }
+
     async function loadColdStoreData() {
       const [productResult, unitResult, readingResult] = await Promise.all([
         supabase
@@ -874,6 +887,16 @@ function App() {
           <p className="status-message status-error" role="alert">
             {errorMessage}
           </p>
+        )}
+
+        {!supabaseConfigured && (
+          <section className="card" style={{ marginBottom: 16, padding: 18 }}>
+            <h2>Supabase configuration needed</h2>
+            <p className="muted">
+              Add <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_PUBLISHABLE_KEY</code>
+              {' '}in the Vercel project settings, then redeploy.
+            </p>
+          </section>
         )}
 
         {activePage === 'products' ? (
