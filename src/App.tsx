@@ -95,6 +95,25 @@ function App() {
   const [loading, setLoading] = useState(true)
   const [errorMessage, setErrorMessage] = useState('')
   const [now] = useState(() => new Date())
+  const [organizationName, setOrganizationName] = useState(() =>
+    localStorage.getItem('coldstore.organizationName') ?? 'MHI353',
+  )
+  const [temperatureUnit, setTemperatureUnit] = useState<'Celsius' | 'Fahrenheit'>(() =>
+    localStorage.getItem('coldstore.temperatureUnit') === 'Fahrenheit' ? 'Fahrenheit' : 'Celsius',
+  )
+  const [reminderHours, setReminderHours] = useState(() =>
+    Number(localStorage.getItem('coldstore.reminderHours') ?? '12'),
+  )
+  const [compactMode, setCompactMode] = useState(() =>
+    localStorage.getItem('coldstore.compactMode') === 'true',
+  )
+  const [confirmDestructiveActions, setConfirmDestructiveActions] = useState(() =>
+    localStorage.getItem('coldstore.confirmDestructiveActions') !== 'false',
+  )
+  const [showCompletedContainers, setShowCompletedContainers] = useState(() =>
+    localStorage.getItem('coldstore.showCompletedContainers') !== 'false',
+  )
+  const [successMessage, setSuccessMessage] = useState('')
   const [products, setProducts] = useState<Product[]>([])
   const [storageUnits, setStorageUnits] = useState<StorageUnit[]>([])
   const [temperatureReadings, setTemperatureReadings] = useState<TemperatureReading[]>([])
@@ -373,7 +392,9 @@ function App() {
     setUnitCapacityUnit(unit?.capacity_unit ?? 'Litres')
     setUnitTemperature(unit?.target_temperature === null || unit?.target_temperature === undefined
       ? ''
-      : String(unit.target_temperature))
+      : String(temperatureUnit === 'Fahrenheit'
+        ? Number((unit.target_temperature * 9 / 5 + 32).toFixed(1))
+        : unit.target_temperature))
     setUnitNotes(unit?.notes ?? '')
     setShowStorageForm(true)
   }
@@ -388,7 +409,11 @@ function App() {
       location: unitLocation.trim(),
       capacity: Number(unitCapacity),
       capacity_unit: unitCapacityUnit,
-      target_temperature: unitTemperature.trim() === '' ? null : Number(unitTemperature),
+      target_temperature: unitTemperature.trim() === '' ? null : (
+        temperatureUnit === 'Fahrenheit'
+          ? (Number(unitTemperature) - 32) * 5 / 9
+          : Number(unitTemperature)
+      ),
       notes: unitNotes.trim(),
     }
 
@@ -463,8 +488,11 @@ function App() {
       return
     }
 
-    const temperature = Number(readingTemperature)
-    if (!Number.isFinite(temperature)) {
+    const enteredTemperature = Number(readingTemperature)
+    const temperature = temperatureUnit === 'Fahrenheit'
+      ? (enteredTemperature - 32) * 5 / 9
+      : enteredTemperature
+    if (!Number.isFinite(enteredTemperature) || !Number.isFinite(temperature)) {
       setErrorMessage('Enter a valid temperature.')
       return
     }
@@ -588,7 +616,10 @@ function App() {
   }
 
   async function deleteEntry(entry: MilkEntry) {
-    if (!window.confirm(`Delete the ${entry.quantity.toFixed(2)} L ${entry.type.toLowerCase()} entry?`)) {
+    if (
+      confirmDestructiveActions &&
+      !window.confirm(`Delete the ${entry.quantity.toFixed(2)} L ${entry.type.toLowerCase()} entry?`)
+    ) {
       return
     }
 
@@ -700,15 +731,35 @@ function App() {
   const containerStatuses = containerEntries.map((entry) => ({
     entry,
     status: getContainerStatus(entry),
-  }))
+  })).filter(({ status }) => showCompletedContainers || status !== 'Completed')
   const countByStatus = (status: string) =>
     containerStatuses.filter((item) => item.status === status).length
 
+  function formatTemperature(value: number) {
+    if (temperatureUnit === 'Fahrenheit') {
+      return `${(value * 9 / 5 + 32).toFixed(1)} °F`
+    }
+    return `${value.toFixed(1)} °C`
+  }
+
+  function saveSettings(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    localStorage.setItem('coldstore.organizationName', organizationName.trim() || 'MHI353')
+    localStorage.setItem('coldstore.temperatureUnit', temperatureUnit)
+    localStorage.setItem('coldstore.reminderHours', String(reminderHours))
+    localStorage.setItem('coldstore.compactMode', String(compactMode))
+    localStorage.setItem('coldstore.confirmDestructiveActions', String(confirmDestructiveActions))
+    localStorage.setItem('coldstore.showCompletedContainers', String(showCompletedContainers))
+    setOrganizationName(organizationName.trim() || 'MHI353')
+    setSuccessMessage('Settings saved')
+  }
+
   return (
-    <div className="app-shell">
+    <div className={`app-shell${compactMode ? ' compact-mode' : ''}`}>
+      <a className="skip-link" href="#main-content">Skip to main content</a>
       <aside className="sidebar">
         <div className="brand">
-          <span className="brand-mark">M</span>
+          <span className="brand-mark">{organizationName.charAt(0).toUpperCase()}</span>
           <span className="brand-name">ColdStore</span>
         </div>
         <p className="nav-label">Workspace</p>
@@ -765,13 +816,13 @@ function App() {
         <div className="sidebar-account">
           <span className="avatar">MH</span>
           <span className="account-copy">
-            <div className="account-name">MHI353</div>
+            <div className="account-name">{organizationName}</div>
             <div className="account-role">Operations</div>
           </span>
         </div>
       </aside>
 
-      <main className="main" id="dashboard">
+      <main className="main" id="main-content">
         <div className="topbar">
           <div className="topbar-heading">
             <p className="eyebrow">ColdStore operations</p>
@@ -990,7 +1041,7 @@ function App() {
                         <td>{unit.type}</td>
                         <td>{unit.location}</td>
                         <td>{unit.capacity} {unit.capacity_unit}</td>
-                        <td>{unit.target_temperature === null ? 'Not set' : `${unit.target_temperature} °C`}</td>
+                        <td>{unit.target_temperature === null ? 'Not set' : formatTemperature(unit.target_temperature)}</td>
                         <td>
                           <span className={`status-badge ${unit.is_active ? 'status-frozen' : 'status-completed'}`}>
                             {unit.is_active ? 'Active' : 'Inactive'}
@@ -1024,7 +1075,7 @@ function App() {
                   <form className="form-card" onSubmit={saveTemperatureReading}>
                     <div className="form-grid">
                       <div>
-                        <label htmlFor="reading-temperature">Temperature °C</label>
+                        <label htmlFor="reading-temperature">Temperature {temperatureUnit === 'Celsius' ? '°C' : '°F'}</label>
                         <input id="reading-temperature" type="number" step="0.1" value={readingTemperature} onChange={(event) => setReadingTemperature(event.target.value)} required />
                       </div>
                       <div>
@@ -1045,7 +1096,7 @@ function App() {
                           .map((reading) => (
                             <tr key={reading.id}>
                               <td>{formatDateTime(new Date(reading.recorded_at))}</td>
-                              <td>{reading.temperature.toFixed(1)} °C</td>
+                              <td>{formatTemperature(reading.temperature)}</td>
                               <td>{reading.note || '—'}</td>
                             </tr>
                           ))}
@@ -1216,28 +1267,113 @@ function App() {
             </div>
           </section>
         ) : activePage === 'settings' ? (
-          <section className="card" style={{ maxWidth: 820, padding: 22 }}>
-            <div className="section-head" style={{ padding: 0, marginBottom: 18, borderBottom: 0 }}>
-              <div>
-                <h2>Workspace settings</h2>
-                <div className="section-meta">Operational preferences and account information</div>
+          <form className="settings-layout" onSubmit={saveSettings}>
+            {successMessage && (
+              <p className="status-success" role="status" aria-live="polite">
+                {successMessage}
+              </p>
+            )}
+
+            <section className="card settings-section">
+              <div className="settings-section-head">
+                <div>
+                  <h2>Workspace</h2>
+                  <p>Information used across the ColdStore interface.</p>
+                </div>
               </div>
+              <div className="settings-fields">
+                <label>
+                  Organisation name
+                  <input
+                    value={organizationName}
+                    onChange={(event) => setOrganizationName(event.target.value)}
+                    maxLength={60}
+                  />
+                </label>
+                <label>
+                  Temperature unit
+                  <select
+                    value={temperatureUnit}
+                    onChange={(event) => setTemperatureUnit(event.target.value as 'Celsius' | 'Fahrenheit')}
+                  >
+                    <option>Celsius</option>
+                    <option>Fahrenheit</option>
+                  </select>
+                </label>
+              </div>
+            </section>
+
+            <section className="card settings-section">
+              <div className="settings-section-head">
+                <div>
+                  <h2>Operations</h2>
+                  <p>Control how reminders and container records are displayed.</p>
+                </div>
+              </div>
+              <div className="settings-fields">
+                <label>
+                  Reminder lead time
+                  <select
+                    value={reminderHours}
+                    onChange={(event) => setReminderHours(Number(event.target.value))}
+                  >
+                    <option value={6}>6 hours before</option>
+                    <option value={12}>12 hours before</option>
+                    <option value={24}>24 hours before</option>
+                    <option value={48}>48 hours before</option>
+                  </select>
+                </label>
+                <label className="toggle-row">
+                  <span>
+                    <strong>Show completed containers</strong>
+                    <small>Keep completed records visible in container lists.</small>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={showCompletedContainers}
+                    onChange={(event) => setShowCompletedContainers(event.target.checked)}
+                  />
+                </label>
+                <label className="toggle-row">
+                  <span>
+                    <strong>Compact layout</strong>
+                    <small>Reduce spacing to fit more operational information.</small>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={compactMode}
+                    onChange={(event) => setCompactMode(event.target.checked)}
+                  />
+                </label>
+              </div>
+            </section>
+
+            <section className="card settings-section">
+              <div className="settings-section-head">
+                <div>
+                  <h2>Safety</h2>
+                  <p>Prevent accidental changes to important records.</p>
+                </div>
+              </div>
+              <div className="settings-fields">
+                <label className="toggle-row">
+                  <span>
+                    <strong>Confirm destructive actions</strong>
+                    <small>Ask before deleting milk entries or changing active records.</small>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={confirmDestructiveActions}
+                    onChange={(event) => setConfirmDestructiveActions(event.target.checked)}
+                  />
+                </label>
+              </div>
+            </section>
+
+            <div className="settings-actions">
+              <button className="button" type="submit">Save settings</button>
             </div>
-            <div className="estimate-grid">
-              <div>
-                <dt>Organisation</dt>
-                <dd>MHI353</dd>
-              </div>
-              <div>
-                <dt>Temperature unit</dt>
-                <dd>Celsius</dd>
-              </div>
-              <div>
-                <dt>Work week</dt>
-                <dd>Monday–Friday</dd>
-              </div>
-            </div>
-          </section>
+          </form>
         ) : activePage === 'estimates' ? (
           <>
             <section className="estimate-layout">
@@ -1478,7 +1614,12 @@ function App() {
               </div>
               <div className="reminder-list">
                 {containerStatuses
-                  .filter(({ status }) => status === 'Needs checking' || status === 'Defrosting')
+                  .filter(({ entry, status }) => {
+                    if (status === 'Needs checking' || status === 'Defrosting') return true
+                    const freeze = getFreezeSchedule(entry)
+                    const hoursUntilCheck = (freeze.latest.getTime() - now.getTime()) / (1000 * 60 * 60)
+                    return !entry.removalTime && hoursUntilCheck >= 0 && hoursUntilCheck <= reminderHours
+                  })
                   .slice(0, 4)
                   .map(({ entry, status }) => (
                     <div className="reminder-row" key={entry.id ?? entry.entryCode}>
@@ -1493,9 +1634,12 @@ function App() {
                       <span className={`status-badge ${getStatusClass(status)}`}>{status}</span>
                     </div>
                   ))}
-                {containerStatuses.filter(({ status }) =>
-                  status === 'Needs checking' || status === 'Defrosting'
-                ).length === 0 && (
+                {containerStatuses.filter(({ entry, status }) => {
+                  if (status === 'Needs checking' || status === 'Defrosting') return true
+                  const freeze = getFreezeSchedule(entry)
+                  const hoursUntilCheck = (freeze.latest.getTime() - now.getTime()) / (1000 * 60 * 60)
+                  return !entry.removalTime && hoursUntilCheck >= 0 && hoursUntilCheck <= reminderHours
+                }).length === 0 && (
                   <div className="reminder-row">
                     <div>
                       <div className="reminder-title">No active reminders</div>
