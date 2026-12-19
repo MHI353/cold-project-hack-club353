@@ -882,7 +882,10 @@ function App() {
               <div className="section-head">
                 <div>
                   <h2>Product catalogue</h2>
-                  <div className="section-meta">{products.filter((product) => product.is_active).length} active products</div>
+                    <div className="section-meta">
+                      {products.filter((product) => product.is_active).length} active
+                      {products.filter((product) => product.is_active).length === 1 ? ' product' : ' products'}
+                    </div>
                 </div>
                 <button className="button" type="button" onClick={() => openProductForm()}>
                   + Add product
@@ -965,7 +968,10 @@ function App() {
               <div className="section-head">
                 <div>
                   <h2>Storage units</h2>
-                  <div className="section-meta">{storageUnits.filter((unit) => unit.is_active).length} active units</div>
+                    <div className="section-meta">
+                      {storageUnits.filter((unit) => unit.is_active).length} active
+                      {storageUnits.filter((unit) => unit.is_active).length === 1 ? ' unit' : ' units'}
+                    </div>
                 </div>
                 <button className="button" type="button" onClick={() => openStorageForm()}>
                   + Add storage unit
@@ -1359,7 +1365,7 @@ function App() {
                 <label className="toggle-row">
                   <span>
                     <strong>Confirm destructive actions</strong>
-                    <small>Ask before deleting milk entries or changing active records.</small>
+                    <small>Ask before deleting milk entries.</small>
                   </span>
                   <input
                     type="checkbox"
@@ -1562,9 +1568,6 @@ function App() {
                   <h2>Active containers</h2>
                   <div className="section-meta">{containerEntries.length} containers recorded</div>
                 </div>
-                <button className="button secondary" type="button" onClick={openAddEntry}>
-                  + Add container
-                </button>
               </div>
               <div className="table-wrap">
                 <table className="table">
@@ -1572,7 +1575,7 @@ function App() {
                     <tr>
                       <th scope="col">Container ID</th>
                       <th scope="col">Capacity</th>
-                      <th scope="col">Storage</th>
+                      <th scope="col">Recorded</th>
                       <th scope="col">Status</th>
                       <th scope="col">Elapsed time</th>
                       <th scope="col">Estimated completion</th>
@@ -1589,7 +1592,7 @@ function App() {
                         <tr key={entry.id ?? `${entry.entryCode}-${entry.date}-${entry.time}`}>
                           <td><span className="container-id">{entry.entryCode || 'Unassigned'}</span></td>
                           <td>{entry.quantity.toFixed(1)} L</td>
-                          <td>Milk container</td>
+                          <td><span className="table-time">{entry.date} · {entry.time}</span></td>
                           <td>
                             <span className={`status-badge ${getStatusClass(status)}`}>
                               {status}
@@ -1628,7 +1631,9 @@ function App() {
                         <div className="reminder-copy">
                           {status === 'Defrosting'
                             ? 'Defrosting window is currently active.'
-                            : 'Check freezing completion and confirm storage status.'}
+                            : status === 'Needs checking'
+                              ? 'Check freezing completion and confirm storage status.'
+                              : 'Freezing completion is approaching.'}
                         </div>
                       </div>
                       <span className={`status-badge ${getStatusClass(status)}`}>{status}</span>
