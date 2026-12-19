@@ -13,7 +13,7 @@ type MilkEntry = {
   removalTime?: string | null
 }
 
-type Page = 'dashboard' | 'entry-form' | 'history' | 'estimates'
+type Page = 'dashboard' | 'entry-form' | 'containers' | 'history' | 'estimates' | 'settings'
 
 type EstimateSnapshot = {
   id?: number | string
@@ -54,6 +54,7 @@ function App() {
   const [snapshots, setSnapshots] = useState<EstimateSnapshot[]>([])
   const [loading, setLoading] = useState(true)
   const [errorMessage, setErrorMessage] = useState('')
+  const [now] = useState(() => new Date())
 
   function formatContainerSize(value: number) {
     return String(value)
@@ -95,6 +96,43 @@ function App() {
       earliest: new Date(start.getTime() + range[0] * 60 * 60 * 1000),
       latest: new Date(start.getTime() + range[1] * 60 * 60 * 1000),
     }
+  }
+
+  function getContainerStatus(entry: MilkEntry) {
+    const thaw = getThawSchedule(entry)
+    const freeze = getFreezeSchedule(entry)
+    const currentTime = now.getTime()
+
+    if (thaw && currentTime < thaw.latest.getTime()) {
+      return 'Defrosting'
+    }
+    if (thaw && currentTime >= thaw.latest.getTime()) {
+      return 'Completed'
+    }
+    if (!entry.removalTime && currentTime >= freeze.latest.getTime()) {
+      return 'Needs checking'
+    }
+    if (!entry.removalTime && currentTime >= freeze.earliest.getTime()) {
+      return 'Frozen'
+    }
+    return 'Freezing'
+  }
+
+  function getElapsedTime(entry: MilkEntry) {
+    const start = new Date(`${entry.date}T${entry.time}`)
+    const elapsedHours = Math.max(0, (now.getTime() - start.getTime()) / (1000 * 60 * 60))
+    if (elapsedHours < 24) {
+      return `${Math.floor(elapsedHours)}h elapsed`
+    }
+    return `${Math.floor(elapsedHours / 24)}d ${Math.floor(elapsedHours % 24)}h elapsed`
+  }
+
+  function getStatusClass(status: string) {
+    if (status === 'Freezing') return 'status-freezing'
+    if (status === 'Frozen') return 'status-frozen'
+    if (status === 'Defrosting') return 'status-defrosting'
+    if (status === 'Needs checking') return 'status-checking'
+    return 'status-completed'
   }
 
   useEffect(() => {
@@ -324,27 +362,6 @@ function App() {
     ? Math.max(0, remainingStock / dailyUsage)
     : 0
 
-  const allOpeningStock = entries
-    .filter((entry) => entry.type === 'Opening stock')
-    .reduce((total, entry) => total + entry.quantity, 0)
-  const allPurchases = entries
-    .filter((entry) => entry.type === 'Purchase')
-    .reduce((total, entry) => total + entry.quantity, 0)
-  const allUsage = entries
-    .filter((entry) => entry.type === 'Usage')
-    .reduce((total, entry) => total + entry.quantity, 0)
-  const currentStock = allOpeningStock + allPurchases - allUsage
-
-  let workdayCount = 0
-  for (let day = new Date(windowStart); day <= today; day.setDate(day.getDate() + 1)) {
-    if (day.getDay() !== 0 && day.getDay() !== 6) {
-      workdayCount += 1
-    }
-  }
-  const workdayUsage = workdayCount > 0 ? usage / workdayCount : 0
-  const workdaysRemaining = workdayUsage > 0
-    ? Math.max(0, currentStock / workdayUsage)
-    : 0
 
   async function saveEstimateSnapshot() {
     const asOfDate = today.toISOString().slice(0, 10)
@@ -376,46 +393,85 @@ function App() {
     ])
   }
 
+  const containerEntries = entries.filter((entry) => entry.type !== 'Usage')
+  const containerStatuses = containerEntries.map((entry) => ({
+    entry,
+    status: getContainerStatus(entry),
+  }))
+  const countByStatus = (status: string) =>
+    containerStatuses.filter((item) => item.status === status).length
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <div className="brand">Milk Tracker</div>
+        <div className="brand">
+          <span className="brand-mark">M</span>
+          <span className="brand-name">Milk Tracker</span>
+        </div>
+        <p className="nav-label">Workspace</p>
         <nav aria-label="Main navigation">
           <button
             className={`nav-item ${activePage === 'dashboard' ? 'active' : ''}`}
             type="button"
             onClick={() => setActivePage('dashboard')}
           >
-            Dashboard
+            <span className="nav-glyph">▦</span>
+            <span>Dashboard</span>
           </button>
           <button
-            className={`nav-item ${activePage === 'entry-form' ? 'active' : ''}`}
-            type="button"
-            onClick={openAddEntry}
-          >
-            Add Entry
-          </button>
-          <button
-            className={`nav-item ${activePage === 'history' ? 'active' : ''}`}
+            className={`nav-item ${activePage === 'history' || activePage === 'containers' || activePage === 'entry-form' ? 'active' : ''}`}
             type="button"
             onClick={() => setActivePage('history')}
           >
-            History
+            <span className="nav-glyph">▤</span>
+            <span>Containers</span>
           </button>
           <button
             className={`nav-item ${activePage === 'estimates' ? 'active' : ''}`}
             type="button"
             onClick={() => setActivePage('estimates')}
           >
-            Estimates
+            <span className="nav-glyph">❄</span>
+            <span>Freezing</span>
+          </button>
+          <button
+            className={`nav-item ${activePage === 'estimates' ? 'active' : ''}`}
+            type="button"
+            onClick={() => setActivePage('estimates')}
+          >
+            <span className="nav-glyph">◷</span>
+            <span>Defrosting</span>
+          </button>
+          <button
+            className={`nav-item ${activePage === 'history' ? 'active' : ''}`}
+            type="button"
+            onClick={() => setActivePage('history')}
+          >
+            <span className="nav-glyph">◷</span>
+            <span>History</span>
+          </button>
+          <button
+            className={`nav-item ${activePage === 'settings' ? 'active' : ''}`}
+            type="button"
+            onClick={() => setActivePage('settings')}
+          >
+            <span className="nav-glyph">⚙</span>
+            <span>Settings</span>
           </button>
         </nav>
+        <div className="sidebar-account">
+          <span className="avatar">MH</span>
+          <span className="account-copy">
+            <div className="account-name">MHI353</div>
+            <div className="account-role">Operations</div>
+          </span>
+        </div>
       </aside>
 
       <main className="main" id="dashboard">
         <div className="topbar">
-          <div>
-            <p className="muted">Shared household</p>
+          <div className="topbar-heading">
+            <p className="eyebrow">Milk operations</p>
             <h1>
               {activePage === 'entry-form'
                 ? editingEntry
@@ -425,18 +481,33 @@ function App() {
                   ? 'Entry History'
                   : activePage === 'estimates'
                     ? 'Estimates & Snapshots'
+                    : activePage === 'settings'
+                      ? 'Settings'
                     : 'Dashboard'}
             </h1>
           </div>
-          {activePage === 'dashboard' && (
+          <div className="topbar-actions">
+            <span className="date-chip">
+              {new Intl.DateTimeFormat(undefined, {
+                weekday: 'short',
+                month: 'short',
+                day: 'numeric',
+              }).format(new Date())}
+            </span>
             <button
-              className="button"
+              className="icon-button"
               type="button"
-              onClick={openAddEntry}
+              aria-label="Refresh data"
+              onClick={() => window.location.reload()}
             >
-              Add entry
+              ↻
             </button>
-          )}
+            {activePage === 'dashboard' && (
+              <button className="button" type="button" onClick={openAddEntry}>
+                + Add container
+              </button>
+            )}
+          </div>
         </div>
 
         {errorMessage && (
@@ -604,6 +675,29 @@ function App() {
               </table>
             </div>
           </section>
+        ) : activePage === 'settings' ? (
+          <section className="card" style={{ maxWidth: 820, padding: 22 }}>
+            <div className="section-head" style={{ padding: 0, marginBottom: 18, borderBottom: 0 }}>
+              <div>
+                <h2>Workspace settings</h2>
+                <div className="section-meta">Operational preferences and account information</div>
+              </div>
+            </div>
+            <div className="estimate-grid">
+              <div>
+                <dt>Organisation</dt>
+                <dd>MHI353</dd>
+              </div>
+              <div>
+                <dt>Temperature unit</dt>
+                <dd>Celsius</dd>
+              </div>
+              <div>
+                <dt>Work week</dt>
+                <dd>Monday–Friday</dd>
+              </div>
+            </div>
+          </section>
         ) : activePage === 'estimates' ? (
           <>
             <section className="estimate-layout">
@@ -752,54 +846,123 @@ function App() {
             )}
 
             <section className="card-grid" aria-label="Milk summary">
-              <article className="card">
-                <p className="muted">Current stock</p>
-                <div className="metric">{Math.max(0, currentStock).toFixed(2)} L</div>
-                <p className="muted">
-                  {workdaysRemaining.toFixed(1)} workdays remaining
-                </p>
-              </article>
-
-              <article className="card">
-                <p className="muted">Latest entry</p>
-                <div className="metric">
-                  {entries[0] ? `${entries[0].quantity.toFixed(2)} L` : 'No entries'}
+              <article className="card summary-card">
+                <div className="summary-card-head">
+                  <span className="summary-card-title">Freezing</span>
+                  <span className="summary-icon ice">❄</span>
                 </div>
-                <p className="muted">
-                  {entries[0]
-                    ? `${entries[0].type} · ${entries[0].date} · ${entries[0].time}`
-                    : 'Add a milk entry'}
-                </p>
+                <div className="metric">{countByStatus('Freezing')}</div>
+                <div className="summary-card-foot">Containers in progress</div>
+              </article>
+              <article className="card summary-card">
+                <div className="summary-card-head">
+                  <span className="summary-card-title">Frozen</span>
+                  <span className="summary-icon">●</span>
+                </div>
+                <div className="metric">{countByStatus('Frozen')}</div>
+                <div className="summary-card-foot">Ready for storage</div>
+              </article>
+              <article className="card summary-card">
+                <div className="summary-card-head">
+                  <span className="summary-card-title">Defrosting</span>
+                  <span className="summary-icon amber">◷</span>
+                </div>
+                <div className="metric">{countByStatus('Defrosting')}</div>
+                <div className="summary-card-foot">Currently thawing</div>
+              </article>
+              <article className="card summary-card">
+                <div className="summary-card-head">
+                  <span className="summary-card-title">Needs checking</span>
+                  <span className="summary-icon orange">!</span>
+                </div>
+                <div className="metric">{countByStatus('Needs checking')}</div>
+                <div className="summary-card-foot">Requires attention</div>
               </article>
             </section>
 
-            <section className="card section-space" id="history">
-              <h2>Recent activity</h2>
+            <section className="card section-card" id="active-containers">
+              <div className="section-head">
+                <div>
+                  <h2>Active containers</h2>
+                  <div className="section-meta">{containerEntries.length} containers recorded</div>
+                </div>
+                <button className="button secondary" type="button" onClick={openAddEntry}>
+                  + Add container
+                </button>
+              </div>
               <div className="table-wrap">
                 <table className="table">
                   <thead>
                     <tr>
-                      <th scope="col">Date</th>
-                      <th scope="col">Time</th>
-                      <th scope="col">Milk number</th>
-                      <th scope="col">Type</th>
-                      <th scope="col">Container</th>
-                      <th scope="col">Note</th>
+                      <th scope="col">Container ID</th>
+                      <th scope="col">Capacity</th>
+                      <th scope="col">Storage</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Elapsed time</th>
+                      <th scope="col">Estimated completion</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {entries.map((entry) => (
-                      <tr key={entry.id ?? `${entry.date}-${entry.type}-${entry.quantity}-${entry.note}`}>
-                        <td>{entry.date}</td>
-                        <td>{entry.time}</td>
-                        <td>{entry.entryCode || 'Not assigned'}</td>
-                        <td>{entry.type}</td>
-                        <td>{entry.quantity.toFixed(2)} L</td>
-                        <td>{entry.note}</td>
-                      </tr>
-                    ))}
+                    {containerStatuses.map(({ entry, status }) => {
+                      const freeze = getFreezeSchedule(entry)
+                      const thaw = getThawSchedule(entry)
+                      const completion = status === 'Defrosting' && thaw
+                        ? thaw.latest
+                        : freeze.latest
+                      return (
+                        <tr key={entry.id ?? `${entry.entryCode}-${entry.date}-${entry.time}`}>
+                          <td><span className="container-id">{entry.entryCode || 'Unassigned'}</span></td>
+                          <td>{entry.quantity.toFixed(1)} L</td>
+                          <td>Milk container</td>
+                          <td>
+                            <span className={`status-badge ${getStatusClass(status)}`}>
+                              {status}
+                            </span>
+                          </td>
+                          <td><span className="table-time">{getElapsedTime(entry)}</span></td>
+                          <td><span className="table-time">{formatDateTime(completion)}</span></td>
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
+              </div>
+            </section>
+
+            <section className="card section-card">
+              <div className="section-head">
+                <div>
+                  <h2>Reminders</h2>
+                  <div className="section-meta">Containers needing attention</div>
+                </div>
+              </div>
+              <div className="reminder-list">
+                {containerStatuses
+                  .filter(({ status }) => status === 'Needs checking' || status === 'Defrosting')
+                  .slice(0, 4)
+                  .map(({ entry, status }) => (
+                    <div className="reminder-row" key={entry.id ?? entry.entryCode}>
+                      <div>
+                        <div className="reminder-title">{entry.entryCode || 'Container'}</div>
+                        <div className="reminder-copy">
+                          {status === 'Defrosting'
+                            ? 'Defrosting window is currently active.'
+                            : 'Check freezing completion and confirm storage status.'}
+                        </div>
+                      </div>
+                      <span className={`status-badge ${getStatusClass(status)}`}>{status}</span>
+                    </div>
+                  ))}
+                {containerStatuses.filter(({ status }) =>
+                  status === 'Needs checking' || status === 'Defrosting'
+                ).length === 0 && (
+                  <div className="reminder-row">
+                    <div>
+                      <div className="reminder-title">No active reminders</div>
+                      <div className="reminder-copy">All containers are within their estimated process windows.</div>
+                    </div>
+                  </div>
+                )}
               </div>
             </section>
           </>

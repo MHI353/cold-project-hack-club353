@@ -1,7 +1,7 @@
 :root {
-  font-family: "Segoe UI", Arial, sans-serif;
-  color: #17212b;
-  background: #f5f8f7;
+  font-family: "Inter", "Segoe UI", Arial, sans-serif;
+  color: #202b27;
+  background: #f8faf7;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -16,7 +16,7 @@ body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
-  background: #f5f8f7;
+  background: #f8faf7;
 }
 
 #root {
