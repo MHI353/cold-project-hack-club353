@@ -5,6 +5,8 @@ import { supabase } from './lib/supabase'
 type MilkEntry = {
   id?: number | string
   date: string
+  time: string
+  entryCode: string
   type: 'Purchase' | 'Usage' | 'Opening stock'
   quantity: number
   note: string
@@ -24,9 +26,10 @@ function App() {
   const [entries, setEntries] = useState<MilkEntry[]>([])
   const [activePage, setActivePage] = useState<Page>('dashboard')
   const [date, setDate] = useState('2026-12-19')
-  const [quantity, setQuantity] = useState('3.00')
+  const [time, setTime] = useState('09:00')
+  const [containerSize, setContainerSize] = useState('1.5')
   const [entryType, setEntryType] = useState<MilkEntry['type']>('Purchase')
-  const [note, setNote] = useState('Weekend groceries')
+  const [note, setNote] = useState('')
   const [editingEntry, setEditingEntry] = useState<MilkEntry | null>(null)
   const [historyFilter, setHistoryFilter] = useState<'All' | MilkEntry['type']>('All')
   const [historySearch, setHistorySearch] = useState('')
@@ -35,12 +38,23 @@ function App() {
   const [loading, setLoading] = useState(true)
   const [errorMessage, setErrorMessage] = useState('')
 
+  function formatContainerSize(value: number) {
+    return String(value)
+  }
+
+  function getNextEntrySequence() {
+    const sequences = entries
+      .map((entry) => Number(entry.entryCode.match(/(\d{4})$/)?.[1] ?? 0))
+    return Math.max(0, ...sequences) + 1
+  }
+
   useEffect(() => {
     async function loadEntries() {
       const { data, error } = await supabase
         .from('milk_entries')
-        .select('id, entry_date, quantity, entry_type, note')
+        .select('id, entry_date, entry_time, entry_code, quantity, entry_type, note')
         .order('entry_date', { ascending: false })
+        .order('entry_time', { ascending: false })
         .order('created_at', { ascending: false })
 
       if (error) {
@@ -50,6 +64,8 @@ function App() {
           (data ?? []).map((entry) => ({
             id: entry.id,
             date: entry.entry_date,
+            time: entry.entry_time ?? '09:00',
+            entryCode: entry.entry_code ?? '',
             type: entry.entry_type as MilkEntry['type'],
             quantity: Number(entry.quantity),
             note: entry.note,
@@ -90,40 +106,53 @@ function App() {
     event.preventDefault()
     setErrorMessage('')
 
-    const numericQuantity = Number(quantity)
+    const numericQuantity = Number(containerSize)
     if (!Number.isFinite(numericQuantity) || numericQuantity <= 0) {
-      setErrorMessage('Quantity must be greater than zero.')
+      setErrorMessage('Choose a valid container size.')
       return
     }
 
     const newEntry: MilkEntry = {
       date,
+      time,
+      entryCode: '',
       type: entryType,
       quantity: numericQuantity,
       note: note.trim() || 'No note',
     }
+
+    const existingSequence = editingEntry?.entryCode.match(/(\d{4})$/)?.[1]
+    const nextSequence = existingSequence
+      ? Number(existingSequence)
+      : getNextEntrySequence()
+    const entryCode = `MILK ${formatContainerSize(numericQuantity)} ltr ${String(nextSequence).padStart(4, '0')}`
+    newEntry.entryCode = entryCode
 
     const { data, error } = editingEntry
       ? await supabase
           .from('milk_entries')
           .update({
             entry_date: newEntry.date,
+            entry_time: newEntry.time,
+            entry_code: newEntry.entryCode,
             quantity: newEntry.quantity,
             entry_type: newEntry.type,
             note: newEntry.note,
           })
           .eq('id', editingEntry.id!)
-          .select('id, entry_date, quantity, entry_type, note')
+          .select('id, entry_date, entry_time, entry_code, quantity, entry_type, note')
           .single()
       : await supabase
           .from('milk_entries')
           .insert({
             entry_date: newEntry.date,
+            entry_time: newEntry.time,
+            entry_code: newEntry.entryCode,
             quantity: newEntry.quantity,
             entry_type: newEntry.type,
             note: newEntry.note,
           })
-          .select('id, entry_date, quantity, entry_type, note')
+          .select('id, entry_date, entry_time, entry_code, quantity, entry_type, note')
           .single()
 
     if (error) {
@@ -135,6 +164,8 @@ function App() {
       const savedEntry: MilkEntry = {
         id: data.id,
         date: data.entry_date,
+        time: data.entry_time ?? newEntry.time,
+        entryCode: data.entry_code ?? newEntry.entryCode,
         type: data.entry_type as MilkEntry['type'],
         quantity: Number(data.quantity),
         note: data.note,
@@ -155,7 +186,8 @@ function App() {
   function openEditEntry(entry: MilkEntry) {
     setEditingEntry(entry)
     setDate(entry.date)
-    setQuantity(entry.quantity.toFixed(2))
+    setTime(entry.time)
+    setContainerSize(String(entry.quantity))
     setEntryType(entry.type)
     setNote(entry.note)
     setActivePage('entry-form')
@@ -184,7 +216,10 @@ function App() {
   function openAddEntry() {
     setEditingEntry(null)
     setDate(new Date().toISOString().slice(0, 10))
-    setQuantity('3.00')
+    const now = new Date()
+    setTime(`${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`)
+    setContainerSize('1.5')
+    setNote('')
     setEntryType('Purchase')
     setNote('Weekend groceries')
     setActivePage('entry-form')
@@ -328,16 +363,29 @@ function App() {
               </div>
 
               <div>
-                <label htmlFor="quantity">Quantity (liters)</label>
+                <label htmlFor="time">Time</label>
                 <input
-                  id="quantity"
-                  type="number"
-                  min="0.01"
-                  step="0.01"
-                  value={quantity}
-                  onChange={(event) => setQuantity(event.target.value)}
+                  id="time"
+                  type="time"
+                  value={time}
+                  onChange={(event) => setTime(event.target.value)}
                   required
                 />
+              </div>
+
+              <div>
+                <label htmlFor="container">Container size</label>
+                <select
+                  id="container"
+                  value={containerSize}
+                  onChange={(event) => setContainerSize(event.target.value)}
+                >
+                  <option value="1.5">1.5 litres</option>
+                  <option value="5">5 litres</option>
+                  <option value="10">10 litres</option>
+                  <option value="20">20 litres</option>
+                  <option value="40">40 litres</option>
+                </select>
               </div>
 
               <div>
@@ -356,7 +404,7 @@ function App() {
               </div>
 
               <div>
-                <label htmlFor="note">Note</label>
+                <label htmlFor="note">Note (optional)</label>
                 <textarea
                   id="note"
                   value={note}
@@ -411,8 +459,10 @@ function App() {
                 <thead>
                   <tr>
                     <th scope="col">Date</th>
+                    <th scope="col">Time</th>
+                    <th scope="col">Milk number</th>
                     <th scope="col">Type</th>
-                    <th scope="col">Quantity</th>
+                    <th scope="col">Container</th>
                     <th scope="col">Note</th>
                     <th scope="col">Actions</th>
                   </tr>
@@ -428,6 +478,8 @@ function App() {
                     .map((entry) => (
                       <tr key={entry.id ?? `${entry.date}-${entry.type}-${entry.quantity}-${entry.note}`}>
                         <td>{entry.date}</td>
+                        <td>{entry.time}</td>
+                        <td>{entry.entryCode || 'Not assigned'}</td>
                         <td>{entry.type}</td>
                         <td>{entry.quantity.toFixed(2)} L</td>
                         <td>{entry.note}</td>
@@ -565,7 +617,7 @@ function App() {
                 </div>
                 <p className="muted">
                   {entries[0]
-                    ? `${entries[0].type} · ${entries[0].date}`
+                    ? `${entries[0].type} · ${entries[0].date} · ${entries[0].time}`
                     : 'Add a milk entry'}
                 </p>
               </article>
@@ -578,8 +630,10 @@ function App() {
                   <thead>
                     <tr>
                       <th scope="col">Date</th>
+                      <th scope="col">Time</th>
+                      <th scope="col">Milk number</th>
                       <th scope="col">Type</th>
-                      <th scope="col">Quantity</th>
+                      <th scope="col">Container</th>
                       <th scope="col">Note</th>
                     </tr>
                   </thead>
@@ -587,6 +641,8 @@ function App() {
                     {entries.map((entry) => (
                       <tr key={entry.id ?? `${entry.date}-${entry.type}-${entry.quantity}-${entry.note}`}>
                         <td>{entry.date}</td>
+                        <td>{entry.time}</td>
+                        <td>{entry.entryCode || 'Not assigned'}</td>
                         <td>{entry.type}</td>
                         <td>{entry.quantity.toFixed(2)} L</td>
                         <td>{entry.note}</td>
